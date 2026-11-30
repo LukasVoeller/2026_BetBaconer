@@ -4,8 +4,18 @@ import Foundation
 extension AppState {
     func initializeKicktipp() async {
         let loggedIn = await kicktippAutomation.isLoggedIn()
+        guard !isBusy else { return }
         if loggedIn && !settings.kicktippCompetitionSlug.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            await loadKicktippMatchday()
+            do {
+                try kicktippAutomation.loadTippabgabe(for: settings.kicktippCompetitionSlug)
+                try await waitForKicktippPageToFinishLoading()
+                guard !isBusy else { return }
+                try await readLoadedKicktippMatchday(inBackground: true)
+            } catch {
+                if !isBusy && !Task.isCancelled {
+                    appendConsole("[Kicktipp] Tippabgabe beim Start: \(error.localizedDescription)\n")
+                }
+            }
         } else {
             openKicktippLogin()
         }
@@ -21,22 +31,17 @@ extension AppState {
         await perform {
             try self.kicktippAutomation.loadTippabgabe(for: self.settings.kicktippCompetitionSlug)
             try await self.waitForKicktippPageToFinishLoading()
-            let fields = try await self.kicktippAutomation.extractMatchFields()
-            self.kicktippMatchFields = fields
-            self.syncManualKicktippTipsForLearning(from: fields)
-            self.kicktippStatus = "\(fields.count) Kicktipp-Spiele erkannt"
-            self.infoMessage = "Kicktipp-Tippabgabe fuer die Runde wurde geladen."
+            try await self.readLoadedKicktippMatchday()
         }
     }
 
-    private func readKicktippMatches() async {
-        await perform {
-            let fields = try await self.kicktippAutomation.extractMatchFields()
-            self.kicktippMatchFields = fields
-            self.syncManualKicktippTipsForLearning(from: fields)
-            self.kicktippStatus = "\(fields.count) Kicktipp-Spiele erkannt"
-            self.infoMessage = "Kicktipp-Spiele aus der Seite gelesen."
-        }
+    private func readLoadedKicktippMatchday(inBackground: Bool = false) async throws {
+        let fields = try await kicktippAutomation.extractMatchFields()
+        if inBackground && (isBusy || Task.isCancelled) { return }
+        kicktippMatchFields = fields
+        syncManualKicktippTipsForLearning(from: fields)
+        kicktippStatus = "\(fields.count) Kicktipp-Spiele erkannt"
+        infoMessage = "Kicktipp-Tippabgabe fuer die Runde wurde geladen."
     }
 
     func applyTipsToKicktipp(confirmOverwrite: Bool = false) async {
@@ -177,29 +182,34 @@ extension AppState {
         return updates
     }
 
-    func waitForKicktippPageToFinishLoading(urlContaining marker: String = "tippabgabe", timeoutNanoseconds: UInt64 = 15_000_000_000) async throws {
+    func waitForKicktippPageToFinishLoading(page: String = "tippabgabe", spieltag: Int? = nil) async throws {
         let start = DispatchTime.now().uptimeNanoseconds
+        let navigation = kicktippAutomation.navigation
 
-        // Phase 1: wait for loading to START (gives the navigation delegate time to fire)
-        // This guards against a race where webView.url already reflects the new URL
-        // but isPageLoading hasn't been set to true yet.
-        while !kicktippAutomation.isPageLoading {
-            if DispatchTime.now().uptimeNanoseconds - start > 2_000_000_000 { break }
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
-
-        // Phase 2: wait for loading to FINISH with the correct URL
-        while kicktippAutomation.isPageLoading || kicktippAutomation.webView.url?.absoluteString.contains(marker) != true {
-            if !kicktippAutomation.isPageLoading, kicktippAutomation.webView.url?.path.contains("/login") == true {
-                throw KicktippAutomationError.javaScriptError("Nicht bei Kicktipp angemeldet. Bitte im Kicktipp-Tab einloggen und erneut versuchen.")
-            }
-            if DispatchTime.now().uptimeNanoseconds - start > timeoutNanoseconds {
+        while kicktippAutomation.navigation === navigation && kicktippAutomation.isPageLoading {
+            if DispatchTime.now().uptimeNanoseconds - start > 15_000_000_000 {
                 throw KicktippAutomationError.javaScriptError("Kicktipp-Tippabgabe konnte nicht rechtzeitig geladen werden.")
             }
             try await Task.sleep(nanoseconds: 200_000_000)
         }
+        try Task.checkCancellation()
+        guard kicktippAutomation.navigation === navigation else {
+            throw KicktippAutomationError.javaScriptError("Eine andere Kicktipp-Seite wurde geöffnet.")
+        }
+        if let error = kicktippAutomation.navigationError {
+            throw error
+        }
 
-        try await Task.sleep(nanoseconds: 300_000_000)
+        let url = kicktippAutomation.webView.url
+        if url?.path.contains("/login") == true {
+            throw KicktippAutomationError.javaScriptError("Nicht bei Kicktipp angemeldet. Bitte im Kicktipp-Tab einloggen und erneut versuchen.")
+        }
+        let slug = settings.kicktippCompetitionSlug.trimmingCharacters(in: .whitespacesAndNewlines)
+        let components = url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        guard components?.path == "/\(slug)/\(page)",
+              spieltag == nil || components?.queryItems?.first(where: { $0.name == "spieltagIndex" })?.value == spieltag.map(String.init) else {
+            throw KicktippAutomationError.javaScriptError("Kicktipp hat die angeforderte Seite nicht geladen. Bitte Anmeldung und Tipprunde prüfen.")
+        }
     }
 
     func ensureKicktippMatchdayReadyForExtraction() async throws {
@@ -208,9 +218,10 @@ extension AppState {
             throw KicktippAutomationError.invalidCompetitionSlug
         }
 
-        let currentURL = kicktippAutomation.webView.url?.absoluteString ?? ""
+        let currentPage = kicktippAutomation.webView.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         // A past matchday page (?spieltagIndex=) is not the open tip form.
-        if !currentURL.contains("/\(slug)/tippabgabe") || currentURL.contains("spieltagIndex=") {
+        if currentPage?.path != "/\(slug)/tippabgabe" || currentPage?.queryItems?.contains(where: { $0.name == "spieltagIndex" }) == true
+            || kicktippAutomation.navigationError != nil {
             try kicktippAutomation.loadTippabgabe(for: slug)
         }
 
@@ -247,7 +258,7 @@ extension AppState {
         for spieltag in toLoad {
             do {
                 try kicktippAutomation.loadCommunityOverview(for: slug, spieltag: spieltag)
-                try await waitForKicktippPageToFinishLoading(urlContaining: "spieltagIndex=\(spieltag)")
+                try await waitForKicktippPageToFinishLoading(page: "tippuebersicht", spieltag: spieltag)
                 let extracted = try await kicktippAutomation.extractCommunityTable()
                 do {
                     loaded.append(try communityService.parse(table: extracted.table, season: seasonKey, spieltag: spieltag, finishedMatches: finishedResults))
@@ -288,7 +299,7 @@ extension AppState {
         for spieltag in missing {
             do {
                 try kicktippAutomation.loadTippabgabe(for: settings.kicktippCompetitionSlug, spieltag: spieltag)
-                try await waitForKicktippPageToFinishLoading(urlContaining: "spieltagIndex=\(spieltag)")
+                try await waitForKicktippPageToFinishLoading(spieltag: spieltag)
             } catch {
                 appendConsole("[Quoten-Archiv] Spieltag \(spieltag) nicht geladen: \(error.localizedDescription)\n")
                 break

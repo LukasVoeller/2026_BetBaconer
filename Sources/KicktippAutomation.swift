@@ -24,7 +24,9 @@ enum KicktippAutomationError: LocalizedError {
 final class KicktippAutomation: NSObject, WKNavigationDelegate {
     let webView: WKWebView
     private(set) var currentCompetitionSlug: String?
-    var isPageLoading: Bool = false
+    private(set) var isPageLoading = false
+    private(set) var navigation: WKNavigation?
+    private(set) var navigationError: Error?
     private(set) var cachedOdds: [BettingOdds] = []
     private(set) var cachedOddsLog: String = ""
     /// Matchday of the tip form read last (hidden `spieltagIndex` field), nil if the page does not show it.
@@ -45,28 +47,42 @@ final class KicktippAutomation: NSObject, WKNavigationDelegate {
         webView.navigationDelegate = self
     }
 
-    nonisolated func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        Task { @MainActor in self.isPageLoading = true }
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if self.navigation !== navigation {
+            beginNavigation(navigation)
+        }
     }
 
-    nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor in
-            self.isPageLoading = false
-            guard let url = webView.url?.absoluteString, url.contains("tippabgabe") else { return }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard self.navigation === navigation else { return }
+        isPageLoading = false
+        guard webView.url?.lastPathComponent == "tippabgabe" else { return }
+        Task {
             let result = await self.extractOddsFromPage()
-            // A newer navigation may have finished meanwhile; never cache odds of a page that is gone.
-            guard webView.url?.absoluteString == url else { return }
+            guard self.navigation === navigation else { return }
             self.cachedOdds = result.odds
             self.cachedOddsLog = result.log
         }
     }
 
-    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        Task { @MainActor in self.isPageLoading = false }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard self.navigation === navigation else { return }
+        navigationError = error
+        isPageLoading = false
     }
 
-    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        Task { @MainActor in self.isPageLoading = false }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        self.webView(webView, didFail: navigation, withError: error)
+    }
+
+    private func beginNavigation(_ navigation: WKNavigation?) {
+        self.navigation = navigation
+        navigationError = navigation == nil
+            ? KicktippAutomationError.javaScriptError("Kicktipp-Navigation konnte nicht gestartet werden.")
+            : nil
+        isPageLoading = navigation != nil
+        cachedOdds = []
+        cachedOddsLog = ""
     }
 
     func isLoggedIn() async -> Bool {
@@ -79,7 +95,7 @@ final class KicktippAutomation: NSObject, WKNavigationDelegate {
     }
 
     func openLogin() {
-        webView.load(URLRequest(url: baseURL.appendingPathComponent("info/profil/login")))
+        beginNavigation(webView.load(URLRequest(url: baseURL.appendingPathComponent("info/profil/login"))))
     }
 
     func loadTippabgabe(for competitionSlug: String, spieltag: Int? = nil) throws {
@@ -89,10 +105,8 @@ final class KicktippAutomation: NSObject, WKNavigationDelegate {
             throw KicktippAutomationError.invalidCompetitionSlug
         }
         currentCompetitionSlug = trimmed
-        cachedOdds = []
-        cachedOddsLog = ""
         let query = spieltag.map { "?spieltagIndex=\($0)" } ?? ""
-        webView.load(URLRequest(url: URL(string: "\(baseURL.absoluteString)/\(trimmed)/tippabgabe\(query)")!))
+        beginNavigation(webView.load(URLRequest(url: URL(string: "\(baseURL.absoluteString)/\(trimmed)/tippabgabe\(query)")!)))
     }
 
     func loadCommunityOverview(for competitionSlug: String, spieltag: Int) throws {
@@ -101,7 +115,7 @@ final class KicktippAutomation: NSObject, WKNavigationDelegate {
               let url = KicktippCommunityService.overviewURL(base: baseURL, slug: trimmed, spieltag: spieltag) else {
             throw KicktippAutomationError.invalidCompetitionSlug
         }
-        webView.load(URLRequest(url: url))
+        beginNavigation(webView.load(URLRequest(url: url)))
     }
 
     /// Returns the decoded table plus the raw JSON for debug logging.

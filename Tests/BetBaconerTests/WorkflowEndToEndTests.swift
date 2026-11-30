@@ -3,10 +3,20 @@ import Testing
 import WebKit
 @testable import BetBaconer
 
-/// Serves canned API responses: OpenLigaDB fixtures, everything else 404.
+/// Serves canned Bundesliga fixtures and market odds. Other sources return 404.
 final class StubURLProtocol: URLProtocol {
     nonisolated(unsafe) static var openLigaSeason = 2026
     nonisolated(unsafe) static var openLigaJSON = Data()
+    private static let marketOdds = Data("""
+    [
+      {"home_team":"Borussia Mönchengladbach","away_team":"RB Leipzig","bookmakers":[{"markets":[{"key":"h2h","outcomes":[
+        {"name":"Borussia Mönchengladbach","price":2.60},{"name":"Draw","price":3.50},{"name":"RB Leipzig","price":2.50}
+      ]}]}]},
+      {"home_team":"SV 07 Elversberg","away_team":"VfB Stuttgart","bookmakers":[{"markets":[{"key":"h2h","outcomes":[
+        {"name":"SV 07 Elversberg","price":4.20},{"name":"Draw","price":3.90},{"name":"VfB Stuttgart","price":1.75}
+      ]}]}]}
+    ]
+    """.utf8)
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -15,8 +25,9 @@ final class StubURLProtocol: URLProtocol {
         let url = request.url!
         let isSeason = url.host == "api.openligadb.de" && url.path.hasSuffix("/bl1/\(Self.openLigaSeason)")
         let isOtherSeason = url.host == "api.openligadb.de"
-        let body = isSeason ? Self.openLigaJSON : (isOtherSeason ? Data("[]".utf8) : Data())
-        let status = isOtherSeason ? 200 : 404
+        let isOddsAPI = url.host == "api.the-odds-api.com"
+        let body = isOddsAPI ? Self.marketOdds : (isSeason ? Self.openLigaJSON : Data("[]".utf8))
+        let status = isOtherSeason || isOddsAPI ? 200 : 404
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
@@ -29,6 +40,7 @@ final class StubURLProtocol: URLProtocol {
 @MainActor
 final class KicktippTestServer: NSObject, WKURLSchemeHandler {
     private(set) var requests: [(method: String, url: String)] = []
+    var failCurrentTipPage = false
     /// Matchday the current tip form claims to show.
     var formMatchday = 2
 
@@ -70,6 +82,10 @@ final class KicktippTestServer: NSObject, WKURLSchemeHandler {
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         let url = urlSchemeTask.request.url!
         requests.append((urlSchemeTask.request.httpMethod ?? "GET", url.absoluteString))
+        if failCurrentTipPage && url.lastPathComponent == "tippabgabe" && url.query == nil {
+            urlSchemeTask.didFailWithError(URLError(.notConnectedToInternet))
+            return
+        }
         let query = url.query ?? ""
         let html: String
         if url.path.hasSuffix("tippuebersicht") {
@@ -107,8 +123,8 @@ final class WorkflowEndToEndTests {
     echo "fake codex done"
     """
 
-    @Test
-    func testFullWorkflowGeneratesEntersAndSubmitsTips() async throws {
+    @Test(arguments: [true, false], [true, false])
+    func testFullWorkflow(kicktippAvailable: Bool, completeMarketOdds: Bool) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("betbaconer-e2e-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -128,6 +144,7 @@ final class WorkflowEndToEndTests {
         sessionConfiguration.protocolClasses = [StubURLProtocol.self]
 
         let server = KicktippTestServer()
+        server.failCurrentTipPage = !kicktippAvailable
         let webConfiguration = WKWebViewConfiguration()
         webConfiguration.websiteDataStore = .nonPersistent()
         webConfiguration.setURLSchemeHandler(server, forURLScheme: "kicktipp-test")
@@ -141,7 +158,7 @@ final class WorkflowEndToEndTests {
                 predictionStore: PredictionStore(fileURL: directory.appendingPathComponent("learning-store.json"), legacyHistoryURL: directory.appendingPathComponent("none.json")),
                 tipHistoryStore: TipHistoryStore(fileURL: directory.appendingPathComponent("tip-history.json")),
                 secretStore: KeychainSecretStore(service: "BetBaconerTests.\(UUID().uuidString)", migrateFrom: nil),
-                environment: [:],
+                environment: completeMarketOdds ? ["THE_ODDS_API_KEY": "fixture"] : [:],
                 legacyDefaultsDomain: nil
             ),
             kicktippAutomation: automation
@@ -159,6 +176,17 @@ final class WorkflowEndToEndTests {
         #expect(state.errorMessage == nil, "\(state.errorMessage ?? "") \n\(state.consoleOutput)")
         XCTAssertEqual(state.suggestedTips.count, 2)
         XCTAssertTrue(state.suggestedTips.allSatisfy { $0.spieltag == 2 })
+        #expect(!state.isBusy)
+        if completeMarketOdds {
+            #expect(server.requests.first?.url.hasSuffix("/tippuebersicht?spieltagIndex=1") == true)
+        }
+        if !kicktippAvailable {
+            #expect(state.consoleOutput.contains("[Kicktipp] Tippabgabe nicht verfügbar") == !completeMarketOdds)
+            #expect(state.bettingOdds.count == (completeMarketOdds ? 2 : 0))
+            #expect(state.currentSeasonCommunity.count == 1)
+            #expect(state.learning.oddsArchive.filter { $0.spieltag == 1 }.count == 2)
+            return
+        }
         XCTAssertEqual(state.currentSeasonCommunity.count, 1)
         XCTAssertEqual(state.learning.oddsArchive.filter { $0.spieltag == 1 }.count, 2)
         XCTAssertEqual(state.learning.oddsArchive.filter { $0.spieltag == 2 }.count, 2)
@@ -191,5 +219,14 @@ final class WorkflowEndToEndTests {
         await state.loadKicktippMatchday()
         await state.applyTipsToKicktipp()
         XCTAssertTrue(state.errorMessage?.contains("Spieltag 3") == true)
+
+        // WebKit retains the old document and URL when a reload fails.
+        server.failCurrentTipPage = true
+        await state.loadKicktippMatchday()
+        #expect(state.errorMessage == URLError(.notConnectedToInternet).localizedDescription)
+
+        server.failCurrentTipPage = false
+        await state.loadKicktippMatchday()
+        #expect(state.errorMessage == nil)
     }
 }

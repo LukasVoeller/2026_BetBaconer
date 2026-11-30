@@ -4,13 +4,15 @@ import SwiftUI
 /// Sidebar cards with the main actions.
 extension ContentView {
     var sidebar: some View {
-        ScrollView {
+        // Anchor the sidebar to the column without a scroll view intercepting AppKit button clicks.
+        GeometryReader { _ in
             VStack(alignment: .leading, spacing: 16) {
                 sidebarHeader
                 kicktippCard
                 workflowCard
                 learningCard
             }
+            .fixedSize(horizontal: false, vertical: true)
             .padding(16)
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -23,9 +25,7 @@ extension ContentView {
                 Image(nsImage: logo)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 360, height: 360)
-                    .padding(.top, -64)
-                    .padding(.bottom, -58)
+                    .frame(width: 238, height: 238)
             }
             VStack(alignment: .center, spacing: 2) {
                 Text("BetBaconer")
@@ -112,17 +112,7 @@ extension ContentView {
         card(title: "Bundesliga", icon: "wand.and.stars") {
             VStack(alignment: .leading, spacing: 10) {
                 LazyVGrid(columns: actionGridColumns, alignment: .leading, spacing: 8) {
-                    Button {
-                        Task {
-                            await state.runWorkflow()
-                        }
-                    } label: {
-                        fullWidthButtonLabel("Tipps generieren")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(brandOrange)
-                    .disabled(state.isBusy)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    generateTipsButton
 
                     Button {
                         Task {

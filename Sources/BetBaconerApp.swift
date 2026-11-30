@@ -53,5 +53,14 @@ struct BetBaconerApp: App {
             ContentView(state: state)
         }
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandMenu("Bundesliga") {
+                Button("Tipps generieren") {
+                    Task { await state.runWorkflow() }
+                }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(state.isBusy)
+            }
+        }
     }
 }

@@ -348,6 +348,14 @@ struct ContentView: View {
         .frame(maxWidth: .infinity)
     }
 
+    var generateTipsButton: some View {
+        GenerateTipsButton(isEnabled: !state.isBusy, color: NSColor(brandOrange)) {
+            selectedTab = .data
+            Task { await state.runWorkflow() }
+        }
+        .frame(maxWidth: .infinity, minHeight: 26, maxHeight: 26)
+    }
+
     func percentage(_ value: Double) -> String {
         String(format: "%.0f%%", value * 100)
     }
@@ -360,6 +368,32 @@ struct ContentView: View {
         Text(text)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+}
+
+private struct GenerateTipsButton: NSViewRepresentable {
+    let isEnabled: Bool
+    let color: NSColor
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title: "Tipps generieren", target: context.coordinator, action: #selector(Coordinator.performAction))
+        button.bezelColor = color
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: NSButton, context: Context) {
+        button.isEnabled = isEnabled
+        context.coordinator.action = action
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject {
+        var action: (() -> Void)?
+
+        @objc func performAction() { action?() }
     }
 }
 

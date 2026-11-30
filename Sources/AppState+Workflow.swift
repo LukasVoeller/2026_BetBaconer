@@ -47,25 +47,31 @@ extension AppState {
                 appendConsole("[Quoten] The Odds API nicht konfiguriert, nutze Kicktipp-Fallback.\n")
             }
 
-            if bettingOdds.count < upcoming.count {
-                try await ensureKicktippMatchdayReadyForExtraction()
-                let kicktippOddsResult = await kicktippAutomation.extractOdds(competitionSlug: settings.kicktippCompetitionSlug)
-                appendConsole(kicktippOddsResult.log)
+            let kicktippConfigured = !settings.kicktippCompetitionSlug.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if kicktippConfigured && bettingOdds.count < upcoming.count {
+                do {
+                    try await ensureKicktippMatchdayReadyForExtraction()
+                    let kicktippOddsResult = await kicktippAutomation.extractOdds(competitionSlug: settings.kicktippCompetitionSlug)
+                    appendConsole(kicktippOddsResult.log)
 
-                let remappedKicktippOdds = OddsRemapper.remapOddsToUpcomingMatches(kicktippOddsResult.odds, upcomingMatches: upcoming)
-                let existingOddsByMatchKey = ensembleService.remappedOdds(bettingOdds: bettingOdds, upcomingMatches: upcoming)
-                let kicktippOddsByMatchKey = ensembleService.remappedOdds(bettingOdds: remappedKicktippOdds, upcomingMatches: upcoming)
+                    let remappedKicktippOdds = OddsRemapper.remapOddsToUpcomingMatches(kicktippOddsResult.odds, upcomingMatches: upcoming)
+                    let existingOddsByMatchKey = ensembleService.remappedOdds(bettingOdds: bettingOdds, upcomingMatches: upcoming)
+                    let kicktippOddsByMatchKey = ensembleService.remappedOdds(bettingOdds: remappedKicktippOdds, upcomingMatches: upcoming)
 
-                bettingOdds = upcoming.compactMap { match in
-                    let key = normalizedTeamKey(match.heim, match.gast)
-                    return existingOddsByMatchKey[key] ?? kicktippOddsByMatchKey[key]
+                    bettingOdds = upcoming.compactMap { match in
+                        let key = normalizedTeamKey(match.heim, match.gast)
+                        return existingOddsByMatchKey[key] ?? kicktippOddsByMatchKey[key]
+                    }
+
+                    if let fields = try? await kicktippAutomation.extractMatchFields() {
+                        kicktippMatchFields = fields
+                        kicktippStatus = "\(fields.count) Kicktipp-Spiele erkannt"
+                    }
+                    appendConsole("[Quoten] Nach Fallback insgesamt \(bettingOdds.count)/\(upcoming.count) Quoten verfuegbar.\n")
+                } catch {
+                    try Task.checkCancellation()
+                    appendConsole("[Kicktipp] Tippabgabe nicht verfügbar: \(error.localizedDescription)\n")
                 }
-
-                if let fields = try? await kicktippAutomation.extractMatchFields() {
-                    kicktippMatchFields = fields
-                    kicktippStatus = "\(fields.count) Kicktipp-Spiele erkannt"
-                }
-                appendConsole("[Quoten] Nach Fallback insgesamt \(bettingOdds.count)/\(upcoming.count) Quoten verfuegbar.\n")
             }
 
             validateWorkflowInputs(upcomingMatches: upcoming)
@@ -99,14 +105,18 @@ extension AppState {
                 matchWeather = []
             }
 
-            if !settings.kicktippCompetitionSlug.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if kicktippConfigured {
+                let navigationBeforeHistory = kicktippAutomation.navigation
                 infoMessage = "Lese Tipps und Quoten vergangener Spieltage..."
                 await syncCommunityTips(seasonValue: seasonValue)
                 await backfillKicktippOdds(seasonValue: seasonValue)
-                do {
-                    try await ensureKicktippMatchdayReadyForExtraction()
-                } catch {
-                    appendConsole("[Mitspieler] Zurueck zur Tippabgabe fehlgeschlagen: \(error.localizedDescription)\n")
+                if kicktippAutomation.navigation !== navigationBeforeHistory {
+                    do {
+                        try await ensureKicktippMatchdayReadyForExtraction()
+                    } catch {
+                        try Task.checkCancellation()
+                        appendConsole("[Mitspieler] Zurueck zur Tippabgabe fehlgeschlagen: \(error.localizedDescription)\n")
+                    }
                 }
             }
 
@@ -139,11 +149,6 @@ extension AppState {
             guard !generatedPrompt.isEmpty else { return }
 
             try await runPromptEnsembleWithCodex()
-        } catch let e as KicktippAutomationError {
-            errorMessage = e.localizedDescription
-            if case let .noBettingFieldsFound(debugInfo) = e {
-                appendConsole("\n[AUTO-LOG] Kicktipp DOM Debug:\n\(debugInfo)\n")
-            }
         } catch {
             errorMessage = error.localizedDescription
         }

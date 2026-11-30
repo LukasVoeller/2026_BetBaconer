@@ -19,6 +19,7 @@ extension ContentView {
                 }
             }
             card(title: "Offene Spiele", icon: "calendar") {
+                generateTipsButton
                 if state.upcomingMatches.isEmpty {
                     emptyState("Noch keine offenen Spiele geladen.")
                 } else {

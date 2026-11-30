@@ -34,6 +34,8 @@ Native macOS-App fuer Bundesliga-Tipps in Kicktipp.
 6. `Kicktipp > Tipps eintragen`
 7. `Kicktipp > Tipps absenden`
 
+`Tipps generieren` steht in der Seitenleiste, im Bundesliga-Tab und im Menü `Bundesliga` (`⇧⌘G`) zur Verfügung. Die aktuelle Kicktipp-Tippabgabe dient als Ersatzquelle für fehlende Quoten. Die App lädt die Mitspieler-Historie unabhängig davon und protokolliert Ladefehler im Codex-Tab.
+
 Sicherheitsnetze:
 
 - Tipps werden nur eingetragen, wenn sie zum offenen Spieltag passen und alle Spiele zugeordnet werden koennen.
