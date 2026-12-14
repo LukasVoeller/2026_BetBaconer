@@ -62,7 +62,7 @@ struct ContentView: View {
     private var tabBar: some View {
         HStack(spacing: 4) {
             tabBarButton(tab: .browser,  label: "Kicktipp",      icon: "globe")
-            tabBarButton(tab: .codex,    label: "Codex",        icon: "terminal")
+            tabBarButton(tab: .codex,    label: "KI",           icon: "terminal")
             tabBarButton(tab: .data,     label: "Bundesliga",   icon: "sportscourt")
             tabBarButton(tab: .history,  label: "Verlauf",      icon: "clock.arrow.trianglehead.counterclockwise.rotate.90")
             tabBarButton(tab: .learning, label: "Learning",     icon: "brain")
@@ -233,7 +233,7 @@ struct ContentView: View {
                     }
                 }
             }
-            card(title: "Codex Console", icon: "terminal") {
+            card(title: "KI Console", icon: "terminal") {
                 VStack(alignment: .leading, spacing: 8) {
                     TextEditor(text: .constant(state.consoleOutput))
                         .font(.system(.body, design: .monospaced))

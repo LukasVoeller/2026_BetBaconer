@@ -1,6 +1,15 @@
 import Foundation
 
-/// Owns the running Codex process: sandboxed `exec` arguments, timeout and user cancellation.
+/// Local CLI that answers the prompts. No API key in the app: both run as external, already logged-in processes.
+enum LLMProvider: String, CaseIterable, Identifiable, Sendable {
+    case codex, claude
+
+    var id: String { rawValue }
+    var displayName: String { self == .codex ? "Codex" : "Claude" }
+    var loginStatusArguments: [String] { self == .codex ? ["login", "status"] : ["auth", "status"] }
+}
+
+/// Owns the running Codex/Claude process: sandboxed `exec` arguments, timeout and user cancellation.
 @MainActor
 final class CodexRunner {
     private let service = CodexCLIService()
@@ -11,6 +20,13 @@ final class CodexRunner {
     static func execArguments(outputFile: URL) -> [String] {
         ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "--output-last-message", outputFile.path, "-"]
     }
+
+    /// `claude -p` gets web tools only (no shell, no file access) for the same reason; `--safe-mode` keeps the
+    /// user's hooks, plugins and MCP servers out of the run. The answer is printed to stdout.
+    static let claudePrintArguments = [
+        "-p", "--safe-mode", "--no-session-persistence",
+        "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch",
+    ]
 
     /// Called when a new user operation starts.
     func resetCancellation() {

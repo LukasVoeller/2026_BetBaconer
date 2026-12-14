@@ -136,7 +136,7 @@ extension ContentView {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Codex abbrechen") { state.cancelCodex() }
+                        Button("\(state.settings.llmProvider.displayName) abbrechen") { state.cancelCodex() }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                     }
@@ -182,7 +182,7 @@ extension ContentView {
     }
 
     var codexCard: some View {
-        card(title: "Codex", icon: "terminal") {
+        card(title: state.settings.llmProvider.displayName, icon: "terminal") {
             LazyVGrid(columns: actionGridColumns, alignment: .leading, spacing: 8) {
                 Button {
                     Task {
@@ -202,7 +202,7 @@ extension ContentView {
                         selectedTab = .codex
                     }
                 } label: {
-                    fullWidthButtonLabel("Mit Codex anmelden")
+                    fullWidthButtonLabel("Mit \(state.settings.llmProvider.displayName) anmelden")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(brandOrange)

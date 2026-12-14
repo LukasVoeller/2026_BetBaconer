@@ -6,8 +6,8 @@ Native macOS-App (Swift 6, SwiftUI, macOS 14+) die Bundesliga-Tipps für Kicktip
 
 Der Nutzer soll mit einem einzigen Klick KI-gestützte Tipps in sein Kicktipp-Konto eintragen können:
 1. Bundesliga-Saison-Daten von OpenLigaDB laden
-2. Analyse-Prompt für die Codex CLI erzeugen
-3. Prompt an lokale Codex CLI senden (kein API-Key in der App)
+2. Analyse-Prompt für die KI-CLI erzeugen
+3. Prompt an lokale Codex- oder Claude-CLI senden (wählbar über `LLMProvider`, kein API-Key in der App)
 4. LLM-Antwort als JSON empfangen und Tipps parsen
 5. Tipps per JavaScript-Injection in die Kicktipp-Tippabgabe-Seite eintragen
 6. Formular absenden
@@ -20,8 +20,8 @@ Der Nutzer soll mit einem einzigen Klick KI-gestützte Tipps in sein Kicktipp-Ko
   - `AppState+Workflow.swift` — Datenladen, Codex-Ensemble, Tipp-Auswahl, Prediction-Records
   - `AppState+Kicktipp.swift` — Tippformular, Absenden, Tippübersicht und Quoten vergangener Spieltage
   - `AppState+Learning.swift` — Auswertung, Quoten-Archiv, Backtest, CSV-Import, Aktualisierung vor Anstoß
-  - `AppState+Codex.swift` — Login, Ausführung, Zwischenablage
-- **CodexRunner** (`CodexRunner.swift`) — laufender Codex-Prozess: Sandbox-Argumente, Timeout, Abbruch
+  - `AppState+Codex.swift` — Login, Ausführung (`runLLMPrompt` für Codex und Claude), Zwischenablage
+- **CodexRunner** (`CodexRunner.swift`) — `LLMProvider` (Codex/Claude) und laufender CLI-Prozess: Sandbox-Argumente, Timeout, Abbruch
 - **OddsRemapper** / **TipTextFormatter** — Quoten auf Spielpaarungen abbilden, Kopiertexte erzeugen
 - **KicktippAutomation** (`KicktippAutomation.swift`) — `@Observable` WKWebView-Wrapper mit JS-Injection für Kicktipp
 - **KicktippWebView** (`KicktippWebView.swift`) — NSViewRepresentable-Wrapper für den eingebetteten Browser
@@ -47,13 +47,13 @@ NavigationSplitView
 ├── Sidebar: Kicktipp-Aktionen | Bundesliga-Workflow | Self-Learning
 └── Detail:
     ├── Status-Strip (Fehler, Info, Codex-Status, Kicktipp-Status)
-    └── Tabs: Kicktipp (Browser) | Codex (Prompt, Console, Import) | Bundesliga (Spiele/Tipps)
+    └── Tabs: Kicktipp (Browser) | KI (Prompt, Console, Import) | Bundesliga (Spiele/Tipps)
               | Verlauf | Learning | Einstellungen (inkl. Codex-Login, Punkteregel)
 ```
 
 ## Wichtige Konventionen
 
-- Kein API-Key in der App für Codex — Codex läuft als externer Prozess (`codex exec --sandbox read-only`)
+- Kein API-Key in der App für die KI — Codex (`codex exec --sandbox read-only`) bzw. Claude (`claude -p --safe-mode`, nur `WebSearch`/`WebFetch`) läuft als externer Prozess; Prompts immer über `AppState.runLLMPrompt`
 - Alle UI-Strings sind Deutsch
 - Fehler werden als roter Banner im Status-Strip angezeigt; bei `noBettingFieldsFound` wird automatisch DOM-Debug-Info in die Console geloggt
 - `KicktippAutomation` ist `@Observable` (NSObject-Subklasse) damit `isPageLoading` SwiftUI-reaktiv ist

@@ -48,7 +48,7 @@ extension AppState {
         pendingKicktippOverwrites = []
         await perform {
             guard !self.suggestedTips.isEmpty else {
-                throw KicktippAutomationError.javaScriptError("Bitte zuerst Tipps importieren oder per Codex erzeugen.")
+                throw KicktippAutomationError.javaScriptError("Bitte zuerst Tipps importieren oder per KI erzeugen.")
             }
             let fields = try await self.kicktippAutomation.extractMatchFields()
             self.kicktippMatchFields = fields
@@ -120,20 +120,7 @@ extension AppState {
             self.kicktippMatchFields = fields
             let teams = Set(fields.flatMap { [$0.heim, $0.gast] } + self.upcomingMatches.flatMap { [$0.heim, $0.gast] })
             let prompt = self.tipWorkflowService.buildSeasonQuestionPrompt(season: seasonValue, teams: teams.sorted())
-            let outputFile = FileManager.default.temporaryDirectory
-                .appendingPathComponent("betbaconer-season-questions-\(UUID().uuidString).json")
-            defer { try? FileManager.default.removeItem(at: outputFile) }
-
-            let arguments = CodexRunner.execArguments(outputFile: outputFile)
-            let result = try await self.executeCodexCommand(arguments: arguments, standardInput: prompt) { chunk in
-                self.appendConsole(self.stripANSI(chunk))
-            }
-            guard result.exitCode == 0 else {
-                throw CodexCLIError.executionFailed("Codex exec fuer Saisonfragen fehlgeschlagen. Siehe Console-Ausgabe.")
-            }
-
-            let output = try String(contentsOf: outputFile, encoding: .utf8)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let output = try await self.runLLMPrompt(prompt)
             self.seasonQuestionTips = try self.tipWorkflowService.parseSeasonQuestionTips(from: output)
             try await self.kicktippAutomation.applySeasonQuestionTips(self.seasonQuestionTips)
             self.kicktippStatus = "Saisonfragen eingetragen"

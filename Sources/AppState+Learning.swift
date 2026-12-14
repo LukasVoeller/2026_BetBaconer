@@ -222,22 +222,9 @@ extension AppState {
             let end = missing.index(start, offsetBy: batchSize, limitedBy: missing.endIndex) ?? missing.endIndex
             let batch = Array(missing[start..<end])
             let prompt = tipWorkflowService.buildClosingLinePrompt(predictions: batch)
-            let outputFile = FileManager.default.temporaryDirectory
-                .appendingPathComponent("betbaconer-codex-closing-\(UUID().uuidString).json")
-            defer { try? FileManager.default.removeItem(at: outputFile) }
 
             do {
-                let result = try await executeCodexCommand(
-                    arguments: CodexRunner.execArguments(outputFile: outputFile),
-                    standardInput: prompt
-                ) { chunk in
-                    self.appendConsole(self.stripANSI(chunk))
-                }
-                guard result.exitCode == 0 else {
-                    appendConsole("[CLV] Closing-Line-Recherche fehlgeschlagen: Codex exit \(result.exitCode).\n")
-                    continue
-                }
-                let output = try String(contentsOf: outputFile, encoding: .utf8)
+                let output = try await runLLMPrompt(prompt)
                 updates.append(contentsOf: try tipWorkflowService.parseClosingLineUpdates(from: output))
             } catch CodexCLIError.cancelled {
                 break

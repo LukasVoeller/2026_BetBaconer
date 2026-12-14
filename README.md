@@ -9,7 +9,7 @@ Native macOS-App fuer Bundesliga-Tipps in Kicktipp.
 - Laedt den naechsten Bundesliga-Spieltag (Nachholspiele frueherer Spieltage werden uebersprungen).
 - Laedt Quoten, Form, Tabelle, Verletzungen und Wetter.
 - Recherchiert fehlende Zusatzdaten per LLM/Web-Recherche.
-- Laesst Codex eine oder mehrere Analysen erzeugen.
+- Laesst Codex oder Claude (lokale CLI, waehlbar) eine oder mehrere Analysen erzeugen.
 - Berechnet pro Spiel xG aus Teamratings, Marktquoten und Kontextdaten.
 - Waehlt pro Spiel das Ergebnis mit den meisten erwarteten Kicktipp-Punkten (Dixon-Coles/Poisson-Modell, Punkteregel der Tipprunde).
 - Liest die Tipps der Mitspieler vergangener Spieltage aus der Kicktipp-Tippuebersicht.
@@ -34,7 +34,7 @@ Native macOS-App fuer Bundesliga-Tipps in Kicktipp.
 6. `Kicktipp > Tipps eintragen`
 7. `Kicktipp > Tipps absenden`
 
-`Tipps generieren` steht in der Seitenleiste, im Bundesliga-Tab und im Menü `Bundesliga` (`⇧⌘G`) zur Verfügung. Die aktuelle Kicktipp-Tippabgabe dient als Ersatzquelle für fehlende Quoten. Die App lädt die Mitspieler-Historie unabhängig davon und protokolliert Ladefehler im Codex-Tab.
+`Tipps generieren` steht in der Seitenleiste, im Bundesliga-Tab und im Menü `Bundesliga` (`⇧⌘G`) zur Verfügung. Die aktuelle Kicktipp-Tippabgabe dient als Ersatzquelle für fehlende Quoten. Die App lädt die Mitspieler-Historie unabhängig davon und protokolliert Ladefehler im KI-Tab.
 
 Sicherheitsnetze:
 
@@ -42,7 +42,7 @@ Sicherheitsnetze:
 - Bereits vorhandene, abweichende Tipps werden erst nach Bestaetigung ueberschrieben.
 - Nach dem Eintragen liest die App das Formular erneut aus und meldet Abweichungen.
 - Beim Absenden werden Abweichungen zwischen Formular und importierten Tipps in die Console geschrieben.
-- Waehrend ein Vorgang laeuft, sind alle Aktionen gesperrt; Codex-Laeufe koennen per `Codex abbrechen` gestoppt werden.
+- Waehrend ein Vorgang laeuft, sind alle Aktionen gesperrt; KI-Laeufe koennen per `Codex abbrechen` bzw. `Claude abbrechen` gestoppt werden.
 
 Copy-Buttons:
 
@@ -124,13 +124,16 @@ Die Tipps der Mitspieler fuer den kommenden Spieltag sind vor Anstoss nicht sich
 
 ## Einstellungen
 
-- `Codex Pfad`: Pfad zur Codex CLI
+- `KI-Modell`: `Codex` (Default) oder `Claude`; beide laufen als lokale, bereits angemeldete CLI ohne API-Key in der App
+- `Codex Pfad` / `Claude Pfad`: Pfad zur gewaehlten CLI (Default `/opt/homebrew/bin/codex` bzw. `~/.local/bin/claude`)
 - `Competition Slug`: Kicktipp-Runde
 - `The Odds API Key`: optional, im macOS-Keychain
-- `Codex-Laeufe`: Anzahl der Analyse-Laeufe, Default `1`
+- `KI-Laeufe`: Anzahl der Analyse-Laeufe, Default `1`
 - `Kicktipp-Punkteregel`: Punkte fuer Ergebnis/Tordifferenz/Tendenz (Default 4/3/2) und ob Remis mit falschem Ergebnis Tordifferenz-Punkte geben (Default ja, wie im Kicktipp-Standard: 1:1 bei 0:0 = 3 Punkte)
 
-Codex wird immer mit `--sandbox read-only` und einem Timeout (15 Minuten pro Lauf, 60 Sekunden fuer den Statuscheck) gestartet.
+Codex wird immer mit `--sandbox read-only` gestartet, Claude mit `claude -p --safe-mode` und ausschliesslich den Web-Tools (`WebSearch`, `WebFetch`; keine Shell, kein Dateizugriff, keine Hooks/Plugins/MCP-Server). Fuer beide gilt ein Timeout (15 Minuten pro Lauf, 60 Sekunden fuer den Statuscheck). Der Claude-Login erfolgt im Terminal (`claude auth login`); die App prueft nur den Status.
+
+Wo diese README im Folgenden "Codex" schreibt, ist die gewaehlte KI-CLI gemeint.
 
 Ohne The-Odds-API-Key nutzt die App Kicktipp-Quoten als Fallback. Nicht per API verfuegbare Zusatzdaten werden per LLM-Web-Recherche gesucht.
 

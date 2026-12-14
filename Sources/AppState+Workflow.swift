@@ -201,22 +201,8 @@ extension AppState {
             bettingOdds: bettingOdds,
             knownMissingSignals: missingSignals
         )
-        let outputFile = FileManager.default.temporaryDirectory
-            .appendingPathComponent("betbaconer-codex-enrichment-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: outputFile) }
-
         do {
-            let result = try await executeCodexCommand(
-                arguments: CodexRunner.execArguments(outputFile: outputFile),
-                standardInput: prompt
-            ) { chunk in
-                self.appendConsole(self.stripANSI(chunk))
-            }
-            guard result.exitCode == 0 else {
-                appendConsole("[LLM] Zusatzdaten fehlgeschlagen: Codex exit \(result.exitCode).\n")
-                return []
-            }
-            let output = try String(contentsOf: outputFile, encoding: .utf8)
+            let output = try await runLLMPrompt(prompt)
             let enrichments = try tipWorkflowService.parseLLMMatchEnrichments(from: output, upcomingMatches: upcomingMatches)
             appendConsole("[LLM] \(enrichments.count)/\(upcomingMatches.count) Zusatzdaten-Recherchen geladen.\n")
             return enrichments
@@ -228,27 +214,15 @@ extension AppState {
 
     private func runPromptEnsembleWithCodex() async throws {
         let runCount = settings.codexRunCount
+        let provider = settings.llmProvider
         var successfulRuns: [(tips: [SuggestedTip], rawResponse: String, runIndex: Int)] = []
         var failedRuns = 0
 
         for runIndex in 1...runCount {
-            infoMessage = runCount == 1 ? "Codex analysiert..." : "Codex-Lauf \(runIndex)/\(runCount)..."
-            let outputFile = FileManager.default.temporaryDirectory
-                .appendingPathComponent("betbaconer-codex-last-message-\(UUID().uuidString).json")
-            defer { try? FileManager.default.removeItem(at: outputFile) }
+            infoMessage = runCount == 1 ? "\(provider.displayName) analysiert..." : "\(provider.displayName)-Lauf \(runIndex)/\(runCount)..."
 
             do {
-                let arguments = CodexRunner.execArguments(outputFile: outputFile)
-                let result = try await executeCodexCommand(arguments: arguments, standardInput: generatedPrompt) { chunk in
-                    self.appendConsole(self.stripANSI(chunk))
-                }
-
-                guard result.exitCode == 0 else {
-                    throw CodexCLIError.executionFailed("Codex exec fehlgeschlagen. Siehe Console-Ausgabe.")
-                }
-
-                let output = try String(contentsOf: outputFile, encoding: .utf8)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let output = try await runLLMPrompt(generatedPrompt)
                 let tips = try tipWorkflowService.parseTips(from: output, upcomingMatches: upcomingMatches)
                 successfulRuns.append((tips: tips, rawResponse: output, runIndex: runIndex))
                 appendConsole("[Ensemble] Lauf \(runIndex)/\(runCount) erfolgreich geparst.\n")
@@ -261,13 +235,13 @@ extension AppState {
         }
 
         guard !successfulRuns.isEmpty else {
-            throw CodexCLIError.executionFailed("Alle Codex-Laeufe sind fehlgeschlagen. Siehe Console-Ausgabe.")
+            throw CodexCLIError.executionFailed("Alle \(provider.displayName)-Laeufe sind fehlgeschlagen. Siehe Console-Ausgabe.")
         }
 
         let minimumSuccessfulRuns = requiredSuccessfulCodexRuns(for: runCount)
         guard successfulRuns.count >= minimumSuccessfulRuns else {
             throw CodexCLIError.executionFailed(
-                "Zu wenige erfolgreiche Codex-Laeufe: \(successfulRuns.count)/\(runCount). Mindestens \(minimumSuccessfulRuns) erfolgreiche Laeufe sind erforderlich."
+                "Zu wenige erfolgreiche \(provider.displayName)-Laeufe: \(successfulRuns.count)/\(runCount). Mindestens \(minimumSuccessfulRuns) erfolgreiche Laeufe sind erforderlich."
             )
         }
 
@@ -279,7 +253,7 @@ extension AppState {
                 tips: run.tips,
                 rawPrompt: generatedPrompt,
                 rawResponse: run.rawResponse,
-                modelName: "codex-cli-run-\(run.runIndex)"
+                modelName: "\(provider.rawValue)-cli-run-\(run.runIndex)"
             )
         }
         appendConsole("[xG] " + expectedGoals.values
@@ -311,8 +285,8 @@ extension AppState {
             appendConsole("[Ensemble] \(failedRuns) Lauf/Laeufe wurden verworfen.\n")
         }
         infoMessage = runCount == 1
-            ? "Codex-Ausfuehrung abgeschlossen"
-            : "Codex-Ensemble abgeschlossen (\(successfulRuns.count)/\(runCount) Laeufe)"
+            ? "\(provider.displayName)-Ausfuehrung abgeschlossen"
+            : "\(provider.displayName)-Ensemble abgeschlossen (\(successfulRuns.count)/\(runCount) Laeufe)"
     }
 
     private func recordPredictionRun(

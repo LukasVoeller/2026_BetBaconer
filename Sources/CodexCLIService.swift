@@ -1,7 +1,10 @@
 import Foundation
 
 struct CodexCommandResult {
+    /// stdout and stderr interleaved, as shown in the console.
     let output: String
+    /// stdout only; `claude -p` prints its final answer there.
+    let standardOutput: String
     let exitCode: Int32
 }
 
@@ -57,6 +60,7 @@ final class CodexProcessHandle: @unchecked Sendable {
 private final class OutputCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var text = ""
+    private var texts: [ObjectIdentifier: String] = [:]
     private var pending: [ObjectIdentifier: Data] = [:]
 
     func append(_ data: Data, from handle: FileHandle) -> String {
@@ -75,12 +79,17 @@ private final class OutputCollector: @unchecked Sendable {
             }
             pending[key] = buffer
             text += decoded
+            texts[key, default: ""] += decoded
             return decoded
         }
     }
 
     func snapshot() -> String {
         lock.withLock { text }
+    }
+
+    func snapshot(of handle: FileHandle) -> String {
+        lock.withLock { texts[ObjectIdentifier(handle), default: ""] }
     }
 }
 
@@ -143,7 +152,11 @@ struct CodexCLIService: Sendable {
                             if !text.isEmpty { onOutput(text) }
                         }
                     }
-                    continuation.resume(returning: CodexCommandResult(output: collector.snapshot(), exitCode: process.terminationStatus))
+                    continuation.resume(returning: CodexCommandResult(
+                        output: collector.snapshot(),
+                        standardOutput: collector.snapshot(of: stdout.fileHandleForReading),
+                        exitCode: process.terminationStatus
+                    ))
                 }
 
                 do {

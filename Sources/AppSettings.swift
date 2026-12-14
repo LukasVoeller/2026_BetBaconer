@@ -9,6 +9,8 @@ final class AppSettings {
         static let codexRunCount = "codexRunCount"
         static let kicktippCompetitionSlug = "kicktippCompetitionSlug"
         static let codexPath = "codexPath"
+        static let claudePath = "claudePath"
+        static let llmProvider = "llmProvider"
         static let kicktippRules = "kicktippRules"
         static let kicktippPlayerName = "kicktippPlayerName"
         static let useRankingStrategy = "useRankingStrategy"
@@ -16,7 +18,8 @@ final class AppSettings {
         static let autoRefreshBeforeKickoff = "autoRefreshBeforeKickoff"
         static let autoSubmitAfterRefresh = "autoSubmitAfterRefresh"
         static let all = [codexRunCount, kicktippCompetitionSlug, codexPath, kicktippRules, kicktippPlayerName,
-                          useRankingStrategy, learnedMarketWeight, autoRefreshBeforeKickoff, autoSubmitAfterRefresh]
+                          useRankingStrategy, learnedMarketWeight, autoRefreshBeforeKickoff, autoSubmitAfterRefresh,
+                          claudePath, llmProvider]
     }
 
     private enum SecretKeys {
@@ -59,6 +62,16 @@ final class AppSettings {
     var codexPath: String = "/opt/homebrew/bin/codex" {
         didSet { defaults.set(codexPath, forKey: Keys.codexPath) }
     }
+    var claudePath: String = AppSettings.defaultClaudePath {
+        didSet { defaults.set(claudePath, forKey: Keys.claudePath) }
+    }
+    static let defaultClaudePath = "~/.local/bin/claude"
+    /// CLI that answers the prompts.
+    var llmProvider: LLMProvider = .codex {
+        didSet { defaults.set(llmProvider.rawValue, forKey: Keys.llmProvider) }
+    }
+    /// Executable of the selected provider.
+    var llmPath: String { llmProvider == .codex ? codexPath : claudePath }
     var kicktippRules: KicktippRules = .standard {
         didSet { defaults.set(try? JSONEncoder().encode(kicktippRules), forKey: Keys.kicktippRules) }
     }
@@ -93,6 +106,8 @@ final class AppSettings {
         storedCodexRunCount = min(max(storedRunCount == 0 ? 1 : storedRunCount, 1), 9)
         kicktippCompetitionSlug = defaults.string(forKey: Keys.kicktippCompetitionSlug) ?? ""
         codexPath = defaults.string(forKey: Keys.codexPath) ?? "/opt/homebrew/bin/codex"
+        claudePath = defaults.string(forKey: Keys.claudePath) ?? Self.defaultClaudePath
+        llmProvider = defaults.string(forKey: Keys.llmProvider).flatMap(LLMProvider.init(rawValue:)) ?? .codex
         kicktippRules = defaults.data(forKey: Keys.kicktippRules)
             .flatMap { try? JSONDecoder().decode(KicktippRules.self, from: $0) } ?? .standard
         kicktippPlayerName = defaults.string(forKey: Keys.kicktippPlayerName) ?? ""

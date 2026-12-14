@@ -230,3 +230,38 @@ final class WorkflowEndToEndTests {
         #expect(state.errorMessage == nil)
     }
 }
+
+extension WorkflowEndToEndTests {
+    /// Claude prints its answer to stdout (no output file) and must run with web tools only.
+    @Test
+    func testClaudeProviderReadsAnswerFromStdoutWithRestrictedTools() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("betbaconer-claude-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let claude = directory.appendingPathComponent("claude")
+        try "#!/bin/sh\necho \"warnung\" >&2\nprintf '%s|' \"$@\"\ncat\n".write(to: claude, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+
+        let webConfiguration = WKWebViewConfiguration()
+        webConfiguration.websiteDataStore = .nonPersistent()
+        let state = AppState(
+            dependencies: AppDependencies(
+                defaults: UserDefaults(suiteName: "BetBaconerTests-\(UUID().uuidString)")!,
+                session: URLSession(configuration: .ephemeral),
+                predictionStore: PredictionStore(fileURL: directory.appendingPathComponent("learning-store.json"), legacyHistoryURL: directory.appendingPathComponent("none.json")),
+                tipHistoryStore: TipHistoryStore(fileURL: directory.appendingPathComponent("tip-history.json")),
+                secretStore: KeychainSecretStore(service: "BetBaconerTests.\(UUID().uuidString)", migrateFrom: nil),
+                environment: [:],
+                legacyDefaultsDomain: nil
+            ),
+            kicktippAutomation: KicktippAutomation(baseURL: URL(string: "kicktipp-test://kicktipp")!, configuration: webConfiguration)
+        )
+        state.settings.llmProvider = .claude
+        state.settings.claudePath = claude.path
+
+        let answer = try await state.runLLMPrompt("{\"tips\":[]}")
+
+        XCTAssertEqual(answer, "-p|--safe-mode|--no-session-persistence|--tools|WebSearch,WebFetch|--allowedTools|WebSearch,WebFetch|{\"tips\":[]}")
+        XCTAssertTrue(state.consoleOutput.contains("warnung"))
+    }
+}

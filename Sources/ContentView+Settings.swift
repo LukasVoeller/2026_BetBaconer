@@ -11,7 +11,7 @@ extension ContentView {
             }
             card(title: "Hinweise", icon: "slider.horizontal.3") {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Hier werden die globalen Analyse- und Codex-Einstellungen verwaltet.")
+                    Text("Hier werden die globalen Analyse- und KI-Einstellungen verwaltet.")
                         .foregroundStyle(.secondary)
                     Text("Aenderungen wirken direkt auf den naechsten Workflow-Lauf.")
                         .foregroundStyle(.secondary)
@@ -25,9 +25,24 @@ extension ContentView {
     private var settingsCard: some View {
         card(title: "Einstellungen", icon: "gearshape") {
             VStack(alignment: .leading, spacing: 10) {
-                inputGroup(title: "Codex Pfad") {
-                    TextField("/opt/homebrew/bin/codex", text: Bindable(state.settings).codexPath)
-                        .textFieldStyle(.roundedBorder)
+                inputGroup(title: "KI-Modell") {
+                    Picker("KI-Modell", selection: Bindable(state.settings).llmProvider) {
+                        ForEach(LLMProvider.allCases) { Text($0.displayName).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(state.isBusy)
+                }
+                if state.settings.llmProvider == .codex {
+                    inputGroup(title: "Codex Pfad") {
+                        TextField("/opt/homebrew/bin/codex", text: Bindable(state.settings).codexPath)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                } else {
+                    inputGroup(title: "Claude Pfad") {
+                        TextField(AppSettings.defaultClaudePath, text: Bindable(state.settings).claudePath)
+                            .textFieldStyle(.roundedBorder)
+                    }
                 }
                 inputGroup(title: "Competition Slug") {
                     TextField("z. B. meine-tipprunde", text: Bindable(state.settings).kicktippCompetitionSlug)
@@ -37,7 +52,7 @@ extension ContentView {
                     SecureField("The Odds API Key", text: Bindable(state.settings).theOddsAPIKey)
                         .textFieldStyle(.roundedBorder)
                 }
-                inputGroup(title: "Codex-Laeufe") {
+                inputGroup(title: "KI-Laeufe") {
                     Stepper(value: Bindable(state.settings).codexRunCount, in: 1...9) {
                         Text("\(state.settings.codexRunCount) Lauf/Laeufe pro Analyse")
                     }

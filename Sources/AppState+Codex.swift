@@ -4,14 +4,20 @@ import Foundation
 /// Codex CLI login, command execution and clipboard actions.
 extension AppState {
     func checkCodexLoginStatus() async {
-        await runCodexCommand(arguments: ["login", "status"], timeout: 60, userFacingAction: "Codex-Status geprueft") { result in
-            self.codexStatus = result.exitCode == 0 ? "Angemeldet" : "Nicht angemeldet"
+        let provider = settings.llmProvider
+        await runCodexCommand(arguments: provider.loginStatusArguments, timeout: 60, userFacingAction: "\(provider.displayName)-Status geprueft") { result in
+            self.codexStatus = "\(provider.displayName): " + (result.exitCode == 0 ? "Angemeldet" : "Nicht angemeldet")
         } onChunk: { chunk in
             self.appendConsole(self.stripANSI(chunk))
         }
     }
 
     func startCodexLogin() async {
+        // ponytail: Claude login needs a TTY; device-auth parsing below is Codex-only.
+        guard settings.llmProvider == .codex else {
+            infoMessage = "Claude-Login bitte im Terminal ausfuehren: claude auth login"
+            return
+        }
         codexDeviceAuthURL = ""
         codexDeviceCode = ""
 
@@ -101,7 +107,7 @@ extension AppState {
 
     func cancelCodex() {
         codexRunner.cancel()
-        infoMessage = "Codex wird abgebrochen..."
+        infoMessage = "\(settings.llmProvider.displayName) wird abgebrochen..."
     }
 
     func executeCodexCommand(
@@ -110,14 +116,32 @@ extension AppState {
         timeout: TimeInterval = 15 * 60,
         onChunk: @escaping @MainActor (String) -> Void = { _ in }
     ) async throws -> CodexCommandResult {
-        appendConsole("\n$ \(settings.codexPath) \(arguments.joined(separator: " "))\n")
+        appendConsole("\n$ \(settings.llmPath) \(arguments.joined(separator: " "))\n")
         return try await codexRunner.run(
-            executablePath: settings.codexPath,
+            executablePath: settings.llmPath,
             arguments: arguments,
             standardInput: standardInput,
             timeout: timeout,
             onChunk: onChunk
         )
+    }
+
+    /// Sends a prompt to the selected CLI (sandboxed, output streamed to the console) and returns its final answer.
+    func runLLMPrompt(_ prompt: String) async throws -> String {
+        let provider = settings.llmProvider
+        let outputFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("betbaconer-llm-last-message-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: outputFile) }
+
+        let arguments = provider == .codex ? CodexRunner.execArguments(outputFile: outputFile) : CodexRunner.claudePrintArguments
+        let result = try await executeCodexCommand(arguments: arguments, standardInput: prompt) { chunk in
+            self.appendConsole(self.stripANSI(chunk))
+        }
+        guard result.exitCode == 0 else {
+            throw CodexCLIError.executionFailed("\(provider.displayName) fehlgeschlagen (Exit \(result.exitCode)). Siehe Console-Ausgabe.")
+        }
+        let answer = provider == .codex ? try String(contentsOf: outputFile, encoding: .utf8) : result.standardOutput
+        return answer.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func copyPromptToClipboard() {
